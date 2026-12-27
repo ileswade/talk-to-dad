@@ -10,6 +10,22 @@ enum Presence {
         return types.map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min() ?? 0
     }
 
+    /// Tailscale on this Mac: "not installed", or its state (Running, Stopped, NeedsLogin…). Read-only.
+    static var tailscaleState: String {
+        let tool = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+        guard FileManager.default.isExecutableFile(atPath: tool) else { return "not installed" }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: tool)
+        p.arguments = ["status", "--json"]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = Pipe()
+        do { try p.run() } catch { return "unknown" }
+        p.waitUntilExit()
+        let json = (try? JSONSerialization.jsonObject(with: out.fileHandleForReading.readDataToEndOfFile())) as? [String: Any]
+        return json?["BackendState"] as? String ?? "unknown"
+    }
+
     static var screenLocked: Bool {
         (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false
     }

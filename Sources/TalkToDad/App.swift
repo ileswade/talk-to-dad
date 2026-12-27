@@ -205,6 +205,8 @@ final class ChatModel: ObservableObject {
     // MARK: - Relay: the family app reaches Dad's Mac from anywhere
 
     private var lastPresence: [String: Any] = [:]
+    private var tailscale = "unknown"
+    private var tailscaleChecked = Date.distantPast
 
     private func startRelay() {
         relay.role = "dad"
@@ -228,14 +230,20 @@ final class ChatModel: ObservableObject {
 
     private func sendPresence(force: Bool) {
         let idle = Int(Presence.idleSeconds)
-        let p: [String: Any] = ["type": "presence", "version": Updater.currentVersion, "idleSeconds": idle, "locked": Presence.screenLocked,
+        if force || Date().timeIntervalSince(tailscaleChecked) > 300 {
+            tailscaleChecked = Date()
+            let was = tailscale
+            tailscale = Presence.tailscaleState
+            if was != tailscale { lastPresence["tailscale"] = nil }
+        }
+        let p: [String: Any] = ["type": "presence", "version": Updater.currentVersion, "tailscale": tailscale, "idleSeconds": idle, "locked": Presence.screenLocked,
                                 "speaking": speaker.isSpeaking, "listening": listener.isListening,
                                 "at": Int(Date().timeIntervalSince1970 * 1000)]
         // Send when something meaningful changed (or every few minutes to keep "last seen" fresh).
         let was = lastPresence["idleSeconds"] as? Int ?? -1
         let changed = force || (was < 60) != (idle < 60) || (lastPresence["locked"] as? Bool) != Presence.screenLocked
             || (lastPresence["speaking"] as? Bool) != speaker.isSpeaking || (lastPresence["listening"] as? Bool) != listener.isListening
-            || idle < was || idle % 300 < 15
+            || idle < was || idle % 300 < 15 || (lastPresence["tailscale"] as? String) != tailscale
         guard changed else { return }
         lastPresence = p
         relay.send(p)

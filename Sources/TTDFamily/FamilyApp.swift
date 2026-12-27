@@ -19,6 +19,7 @@ struct TTDFamilyApp: App {
 
 final class FamilyModel: ObservableObject {
     let relay = RelayClient()
+    let help = HelpDad()
 
     @Published var lines: [Line] = []
     @Published var dadOnline = false
@@ -154,6 +155,7 @@ struct FamilyView: View {
         HSplitView {
             VStack(spacing: 0) {
                 header
+                HelpDadBar(help: model.help, dadTailscale: model.presence["tailscale"] as? String)
                 Divider()
                 chat
                 if let notice = model.notice {
@@ -168,7 +170,7 @@ struct FamilyView: View {
         .toolbar {
             ToolbarItem {
                 Button { showSettings.toggle() } label: { Label("Settings", systemImage: "gearshape") }
-                    .popover(isPresented: $showSettings) { FamilySettings(relay: model.relay).environmentObject(model).padding().frame(width: 420) }
+                    .popover(isPresented: $showSettings) { FamilySettings(relay: model.relay, help: model.help).environmentObject(model).padding().frame(width: 420) }
             }
         }
         .onReceive(Timer.publish(every: 20, on: .main, in: .common).autoconnect()) { tick = $0 }
@@ -270,6 +272,7 @@ struct FamilyView: View {
 struct FamilySettings: View {
     @EnvironmentObject var model: FamilyModel
     @ObservedObject var relay: RelayClient
+    @ObservedObject var help: HelpDad
     @State private var key = ""
 
     var body: some View {
@@ -285,6 +288,12 @@ struct FamilySettings: View {
                 Button("Save") { relay.setKey(key); key = "" }.disabled(key.isEmpty)
             }
             Text(relay.status).font(.caption).foregroundStyle(relay.connected ? .green : .secondary)
+            Section("Helping Dad") {
+                TextField("Dad's Mac Tailscale address", text: $help.host, prompt: Text("100.x.y.z or dads-macbook-neo"))
+                TextField("Chrome Remote Desktop link", text: $help.crdURL)
+                Text("Screen Sharing opens Apple's built-in app. Dad's Mac asks him to accept, or asks you for his account password, as set on his Mac. Nothing is stored here.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 }
