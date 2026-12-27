@@ -17,7 +17,7 @@ struct TalkToDadApp: App {
         .defaultLaunchBehavior(.suppressed)   // starts quietly in the menu bar
 
         MenuBarExtra {
-            OpenChatButton()
+            OpenChatButton().environmentObject(model)
             Divider()
             Button("Quit Talk to Dad") { NSApp.terminate(nil) }
         } label: {
@@ -27,11 +27,15 @@ struct TalkToDadApp: App {
 }
 
 struct OpenChatButton: View {
+    @EnvironmentObject var model: ChatModel
     @Environment(\.openWindow) private var openWindow
     var body: some View {
         Button("Open Talk to Dad") {
             openWindow(id: "chat")
             NSApp.activate()
+        }
+        Button(model.audioPaused ? "Resume audio" : "Pause audio") {
+            model.setAudioPaused(!model.audioPaused)
         }
     }
 }
@@ -83,6 +87,37 @@ final class ChatModel: ObservableObject {
         }
     }
 
+    @Published private(set) var audioPaused = UserDefaults.standard.bool(forKey: "audioPaused")
+    private var audioState = AudioPauseState(isPaused: UserDefaults.standard.bool(forKey: "audioPaused"))
+    private var cueSound: NSSound?
+
+    func setAudioPaused(_ paused: Bool) {
+        guard paused != audioPaused else { sendPresence(force: true); return }
+        audioState.setPaused(paused)
+        audioPaused = paused
+        UserDefaults.standard.set(paused, forKey: "audioPaused")
+        speaker.outputPaused = paused
+        if paused {
+            cueSound?.stop()
+            speaker.stop()
+            listener.cancel()
+            listeningTo = nil
+            player?.stop()
+            // Keep pending messages as text. Never replay a backlog on Resume.
+            for msg in waiting { store.add(Line(date: msg.date, from: msg.from, text: msg.text)) }
+            waiting.removeAll()
+        }
+        lastActivity = .distantPast
+        sendPresence(force: true)
+    }
+
+    private func playCue(_ name: String) {
+        guard !audioPaused else { return }
+        cueSound?.stop()
+        cueSound = NSSound(named: name)
+        cueSound?.play()
+    }
+
     private var player: AVAudioPlayer?
     private var forward: [Any] = []
 
@@ -94,6 +129,7 @@ final class ChatModel: ObservableObject {
                    texts.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() },
                    replies.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() },
                    relay.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }]
+        speaker.outputPaused = audioPaused
         speaker.prepare()
         if ProcessInfo.processInfo.environment["TALKTODAD_SELFTEST"] != nil { return }   // voice test only
         texts.onMessage = { [weak self] msg in self?.received(msg) }
@@ -102,7 +138,7 @@ final class ChatModel: ObservableObject {
         updater.onStatus = { [weak self] text in self?.relay.send(["type": "update", "status": text, "version": Updater.currentVersion]) }
         updater.start()
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.playWaiting() }
-        Listener.requestPermissions { [weak self] problem in self?.permissionProblem = problem }
+        if !audioPaused { Listener.requestPermissions { [weak self] problem in self?.permissionProblem = problem } }
         if !UserDefaults.standard.bool(forKey: "loginItemSetUp") {
             UserDefaults.standard.set(true, forKey: "loginItemSetUp")
             try? SMAppService.mainApp.register()   // property observers don't run inside init
@@ -111,13 +147,14 @@ final class ChatModel: ObservableObject {
     }
 
     var status: String {
+        if audioPaused { return "Paused — no speech or listening" }
         if speaker.isSpeaking { return "Speaking…" }
         if listener.isListening { return listener.partial.isEmpty ? "Listening — waiting for Dad to speak…" : "Listening…" }
         return "Ready"
     }
 
     var menuIcon: String {
-        speaker.isSpeaking ? "speaker.wave.2.fill" : listener.isListening ? "ear.fill" : "bubble.left.and.bubble.right"
+        audioPaused ? "pause.circle.fill" : speaker.isSpeaking ? "speaker.wave.2.fill" : listener.isListening ? "ear.fill" : "bubble.left.and.bubble.right"
     }
 
     func send(_ text: String) {
@@ -145,14 +182,17 @@ final class ChatModel: ObservableObject {
     private var inSession: Bool { Date().timeIntervalSince(lastActivity) < sessionMinutes * 60 }
 
     private func say(_ text: String, from who: String) {
+        guard !audioPaused else { return }
+        let token = audioState.generation
         let opening = !inSession || who != lastSender   // a new person starts a new chat
         lastActivity = Date()
         lastSender = who
-        if opening { NSSound(named: "Glass")?.play() }
+        if opening { playCue("Glass") }
         let spoken = opening && announce ? "Message from \(who). \(text)" : text
         DispatchQueue.main.asyncAfter(deadline: .now() + (opening ? 0.8 : 0.1)) {
+            guard self.audioState.allows(token) else { return }
             self.speaker.speak(spoken, voice: self.voice(for: who)) { [weak self] in
-                guard let self else { return }
+                guard let self, self.audioState.allows(token) else { return }
                 self.lastActivity = Date()
                 if self.autoListen { self.listen(to: who) }
             }
@@ -160,13 +200,15 @@ final class ChatModel: ObservableObject {
     }
 
     func listen(to who: String? = nil) {
-        guard !listener.isListening, !speaker.isSpeaking else { return }
+        guard !audioPaused, !listener.isListening, !speaker.isSpeaking else { return }
+        let token = audioState.generation
         let who = who ?? (lastSender.isEmpty ? sender : lastSender)
         listeningTo = who
-        NSSound(named: "Tink")?.play()
+        playCue("Tink")
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            guard self.audioState.allows(token) else { return }
             self.listener.start(recordTo: self.store.newAudioURL()) { [weak self] text, url in
-                guard let self else { return }
+                guard let self, self.audioState.allows(token) else { return }
                 self.listeningTo = nil
                 if !text.isEmpty || url != nil { self.lastActivity = Date() }
                 if text.isEmpty, let url {
@@ -183,12 +225,16 @@ final class ChatModel: ObservableObject {
 
     /// A text from Iles or Nicole arrived in Messages: show it and read it aloud (after anything in progress).
     func received(_ msg: MessagesWatcher.Incoming) {
+        if audioPaused {
+            store.add(Line(date: msg.date, from: msg.from, text: msg.text))
+            return
+        }
         waiting.append(msg)
         playWaiting()
     }
 
     private func playWaiting() {
-        guard !waiting.isEmpty, !speaker.isSpeaking, !listener.isListening else { return }
+        guard !audioPaused, !waiting.isEmpty, !speaker.isSpeaking, !listener.isListening else { return }
         let msg = waiting.removeFirst()
         store.add(Line(date: msg.date, from: msg.from, text: msg.text))
         say(msg.text, from: msg.from)
@@ -196,6 +242,7 @@ final class ChatModel: ObservableObject {
 
     /// Dad pressed "Talk to Iles" or "Talk to Nicole": stop any speech and listen to him.
     func dadStartsTalking(to who: String) {
+        guard !audioPaused else { return }
         if speaker.isSpeaking { speaker.stop() }
         lastActivity = Date()
         lastSender = who
@@ -237,7 +284,7 @@ final class ChatModel: ObservableObject {
             if was != tailscale { lastPresence["tailscale"] = nil }
         }
         let p: [String: Any] = ["type": "presence", "version": Updater.currentVersion, "tailscale": tailscale, "idleSeconds": idle, "locked": Presence.screenLocked,
-                                "speaking": speaker.isSpeaking, "listening": listener.isListening,
+                                "speaking": speaker.isSpeaking, "listening": listener.isListening, "audioPaused": audioPaused,
                                 "at": Int(Date().timeIntervalSince1970 * 1000)]
         // Send when something meaningful changed (or every few minutes to keep "last seen" fresh).
         let was = lastPresence["idleSeconds"] as? Int ?? -1
@@ -253,6 +300,11 @@ final class ChatModel: ObservableObject {
         let id = msg["id"] as? String ?? UUID().uuidString
         let from = msg["from"] as? String ?? "Iles"
         switch msg["type"] as? String {
+        case "audio-pause":
+            guard let paused = msg["paused"] as? Bool,
+                  let at = msg["at"] as? Double,
+                  abs(Date().timeIntervalSince1970 * 1000 - at) < 15_000 else { return }
+            setAudioPaused(paused)
         case "say":
             guard let text = msg["text"] as? String, !text.isEmpty else { return }
             let name = Self.senders.contains(from) ? from : "Iles"
@@ -293,6 +345,7 @@ final class ChatModel: ObservableObject {
     }
 
     func play(_ line: Line) {
+        guard !audioPaused else { return }
         guard let url = store.audioURL(for: line) else { return }
         player = try? AVAudioPlayer(contentsOf: url)
         player?.play()

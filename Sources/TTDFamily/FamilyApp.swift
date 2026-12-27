@@ -23,6 +23,7 @@ final class FamilyModel: ObservableObject {
 
     @Published var lines: [Line] = []
     @Published var dadOnline = false
+    @Published var relaySupportsPause = false
     @Published var presence: [String: Any] = [:]
     @Published var picture: (kind: String, image: NSImage, at: Date)?
     @Published var waitingFor: String?          // "screenshot" / "camera" while a request is out
@@ -47,11 +48,32 @@ final class FamilyModel: ObservableObject {
         relay.start()
     }
 
+    var dadAudioPaused: Bool { presence["audioPaused"] as? Bool ?? false }
+    var canPauseDadAudio: Bool { dadOnline && relay.connected && relaySupportsPause && presence["audioPaused"] is Bool }
+    @Published var pausePending = false
+    private var pauseRequestID: UUID?
+    private var requestedPause: Bool?
+
+    func toggleDadAudio() {
+        guard canPauseDadAudio, !pausePending else { return }
+        let id = UUID()
+        pauseRequestID = id
+        pausePending = true
+        requestedPause = !dadAudioPaused
+        relay.send(["type": "audio-pause", "id": id.uuidString, "paused": !dadAudioPaused])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+            guard let self, self.pauseRequestID == id, self.pausePending else { return }
+            self.pausePending = false
+            self.notice = "Audio change not confirmed. Check Dad's connection and try again."
+        }
+    }
+
     // MARK: Sending
 
     func say(_ text: String) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        if dadAudioPaused { notice = "Dad's audio is paused. This message is saved as text and won't be spoken automatically." }
         relay.send(["type": "say", "id": UUID().uuidString, "from": myName, "text": text])
     }
 
@@ -81,6 +103,7 @@ final class FamilyModel: ObservableObject {
     private func handle(_ msg: [String: Any]) {
         switch msg["type"] as? String {
         case "welcome":
+            relaySupportsPause = (msg["capabilities"] as? [String: Any])?["audioPause"] as? Bool ?? false
             dadOnline = msg["dadOnline"] as? Bool ?? false
             lines = (msg["history"] as? [Any] ?? []).compactMap(decodeLine)
             if let p = msg["presence"] as? [String: Any] { presence = p }
@@ -98,6 +121,12 @@ final class FamilyModel: ObservableObject {
             }
         case "presence":
             presence = msg
+            if let requestedPause, msg["audioPaused"] as? Bool == requestedPause {
+                pausePending = false
+                pauseRequestID = nil
+                self.requestedPause = nil
+                notice = requestedPause ? "Dad's audio is paused. Messages stay as text." : "Dad's audio resumed. Earlier messages stay quiet."
+            }
         case "screenshot", "camera":
             guard let kind = msg["type"] as? String, let b64 = msg["jpeg"] as? String,
                   let data = Data(base64Encoded: b64), let image = NSImage(data: data) else { return }
@@ -133,6 +162,7 @@ final class FamilyModel: ObservableObject {
 
     var presenceSummary: (text: String, colour: Color) {
         guard dadOnline else { return ("Dad's Mac is offline", .gray) }
+        if dadAudioPaused { return ("Audio paused — still connected", .orange) }
         if presence["speaking"] as? Bool == true { return ("Speaking to Dad now", .blue) }
         if presence["listening"] as? Bool == true { return ("Listening to Dad now", .green) }
         if presence["locked"] as? Bool == true { return ("Screen locked", .orange) }
@@ -183,6 +213,11 @@ struct FamilyView: View {
             Text(p.text).font(.headline)
             Spacer()
             if let v = model.presence["version"] as? String { Text("TTD \(v)").font(.caption).foregroundStyle(.secondary) }
+            Button(model.pausePending ? "Confirming…" : model.dadAudioPaused ? "Resume Dad's audio" : "Pause Dad's audio") {
+                model.toggleDadAudio()
+            }
+            .disabled(!model.canPauseDadAudio || model.pausePending)
+            .help(model.relaySupportsPause ? "Stop Dad's speech and microphone without closing the app. Resume does not replay old messages." : "Remote Pause needs the relay update. Use Pause audio on Dad's Mac for now.")
             Button("Update Dad's Mac") { model.relay.send(["type": "update", "id": UUID().uuidString]) }
                 .disabled(!model.dadOnline).controlSize(.small)
             Text(model.relay.connected ? "Connected" : model.relay.status).font(.caption).foregroundStyle(.secondary)

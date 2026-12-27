@@ -10,6 +10,7 @@ let package = Package(
     ],
     targets: [
         .target(name: "TTDShared", path: "Sources/TTDShared"),
+        .testTarget(name: "TTDSharedTests", dependencies: ["TTDShared"]),
         // Runs on Dad's Mac.
         .executableTarget(
             name: "TalkToDad",

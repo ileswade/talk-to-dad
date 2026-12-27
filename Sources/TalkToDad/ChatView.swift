@@ -84,7 +84,7 @@ struct ChatView: View {
                 .opacity(otherActive ? 0.35 : 1)
         }
         .buttonStyle(.plain)
-        .disabled(otherActive)
+        .disabled(otherActive || model.audioPaused)
         .help(active ? "Press when you've finished speaking" : "Press, then speak to \(who)")
     }
 
@@ -92,6 +92,10 @@ struct ChatView: View {
         HStack(spacing: 12) {
             Image(systemName: model.menuIcon).foregroundStyle(model.listener.isListening ? .green : .secondary)
             Text(model.status).font(.headline)
+            Button(model.audioPaused ? "Resume audio" : "Pause audio") {
+                model.setAudioPaused(!model.audioPaused)
+            }
+            .help("Keep the app connected while stopping speech, sounds, and microphone listening")
             if model.listener.isListening {
                 ProgressView(value: Double(model.listener.level)).frame(width: 90)
             }
@@ -102,7 +106,7 @@ struct ChatView: View {
                 Button("Cancel") { model.listener.cancel() }
             } else if model.speaker.isSpeaking {
                 Button("Stop speaking") { model.speaker.stop() }
-            } else {
+            } else if !model.audioPaused {
                 Button("Say it again") { model.repeatLast() }
                 Button("Listen") { model.listen() }
             }
@@ -126,7 +130,7 @@ struct ChatView: View {
                 .onSubmit(send)
             Button("Speak", action: send)
                 .keyboardShortcut(.return, modifiers: [])
-                .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
+                .disabled(model.audioPaused || draft.trimmingCharacters(in: .whitespaces).isEmpty)
                 .controlSize(.large)
         }
         .padding()

@@ -127,7 +127,7 @@ public final class RelayClient: ObservableObject {
         }
         guard let task, connected else {
             // Keep chat lines and replies until the connection is back (presence can be skipped).
-            if obj["type"] as? String != "presence" { outbox = Array((outbox + [text]).suffix(50)) }
+            if !["presence", "audio-pause"].contains(obj["type"] as? String ?? "") { outbox = Array((outbox + [text]).suffix(50)) }
             return
         }
         task.send(.string(text)) { error in

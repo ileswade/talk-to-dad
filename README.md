@@ -12,6 +12,9 @@ Two apps and a relay so family members can talk with an older parent through his
 - Relay connection: family messages spoken; every chat line (with Dad's audio) sent to the family app; presence (idle time, locked, speaking/listening); screenshot (Screen Recording permission) and camera photo (Camera permission) on request.
 - Data: `~/Library/Application Support/Talk to Dad/` (Conversation/, Models/); relay key in `~/Library/Application Support/com.ris.talktodad/relayKey` (mode 600, not Keychain: a self-signed app would prompt Dad on every update).
 
+## Pause audio
+Dad's app has Pause audio / Resume audio in its window and menu bar. TTD Family can pause or resume Dad's audio after his app reports support. Pause stops speech, chimes, recording playback, and microphone listening while keeping the relay connected. The paused state survives restarting the app. Incoming messages stay in the conversation as text; Resume never speaks a backlog. Pause affects this app only, not the Mac's system volume or other recording applications.
+
 ## TTD Family.app — on Iles's / Nicole's Macs
 Chat with Dad's Mac from anywhere, play his recordings, see "Active now / Last active … / Screen locked", take a screenshot or camera photo (saved in `~/Library/Application Support/TTD Family/pictures`). Settings: I am (Iles/Nicole), relay address, family key.
 

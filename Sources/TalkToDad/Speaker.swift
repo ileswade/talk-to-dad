@@ -11,6 +11,7 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         ("af_bella", "Bella (woman, US)"), ("af_nicole", "Nicole (woman, US)"), ("bf_emma", "Emma (woman, UK)"),
     ]
 
+    var outputPaused = false { didSet { if outputPaused { stop() } } }
     @Published var isSpeaking = false
     @Published var kokoroReady = false
     @Published var kokoroProblem: String?
@@ -85,6 +86,7 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     }
 
     func speak(_ text: String, voice: String, then done: (() -> Void)? = nil) {
+        guard !outputPaused else { return }
         stop()
         onDone = done
         isSpeaking = true
@@ -107,6 +109,7 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     }
 
     private func play(_ samples: [Float], gain: Float) {
+        guard !outputPaused else { return }
         guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)),
               let out = buffer.floatChannelData?[0] else { finished(); return }
         buffer.frameLength = AVAudioFrameCount(samples.count)
@@ -127,6 +130,7 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     }
 
     private func fallback(_ text: String) {
+        guard !outputPaused else { return }
         let u = AVSpeechUtterance(string: text)
         u.voice = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("en") }
             .max { $0.quality.rawValue < $1.quality.rawValue }

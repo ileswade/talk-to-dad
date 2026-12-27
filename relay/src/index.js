@@ -60,6 +60,7 @@ export class Room {
       server.send(JSON.stringify({
         type: "welcome",
         dadOnline: this.state.getWebSockets("dad").length > 0,
+        capabilities: { audioPause: true },
         history,
         presence: presence || null,
       }));
@@ -86,7 +87,8 @@ export class Room {
 
     // From family: say, screenshot, camera, audio (request a recording). Stamp who sent it.
     const name = (tags.find((t) => t.startsWith("name:")) || "name:family").slice(5);
-    if (!["say", "screenshot", "camera", "audio", "presence?", "update"].includes(msg.type)) return;
+    if (!["say", "screenshot", "camera", "audio", "presence?", "update", "audio-pause"].includes(msg.type)) return;
+    if (msg.type === "audio-pause" && typeof msg.paused !== "boolean") return;
     msg.from = msg.type === "say" ? (msg.from || name) : name;
     msg.at = Date.now();
     const dad = this.state.getWebSockets("dad");
